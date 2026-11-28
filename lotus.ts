@@ -2,7 +2,6 @@ import { createTranslator as createTextTranslator } from "../../packages/i18n/in
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("meme", messageCatalog.messages);
 import type { Database } from "bun:sqlite";
-import type { CatalogCardRow } from "./catalog-card.ts";
 import type { LoadMemeInfoCard } from "./info-card-runtime.ts";
 import { catalogVersion, openMemeCatalogReader } from "./catalog-file.ts";
 import { catalogPolicy, memeProvider, sameMemeProvider } from "./catalog-policy.ts";
@@ -24,7 +23,7 @@ import type { MemeTemplateShortcut } from "./builtin-template.ts";
 
 export { createProfileLikeImageRenderer } from "./profile-like-image.ts";
 
-const pageSize = 12;
+const pageSize = 40;
 const catalogList = /^#?(?:表情(?:合成)?|meme)列表$/iu;
 const catalogDetail = /^#?(?:表情(?:合成)?|meme)\s*详情\s*([^\r\n]+)$/iu;
 const catalogSearch = /^#?(?:表情(?:合成)?|meme)搜索([^\r\n]*)$/iu;
@@ -123,27 +122,33 @@ function queryCatalog<T>(
   return withCatalog((db) => query(db, catalogFilters(db, policy.hidden), policy.hidden));
 }
 
-function list(argument: string, context?: CatalogContext): string {
-  const page = Number(argument || "1");
+function list(argument: string, context?: CatalogContext) {
+  const explicitPage = argument.trim();
+  const page = Number(explicitPage || "1");
   if (!Number.isSafeInteger(page) || page < 1) return $t("lotus.text_37347a1466");
-
+  const size = pageSize;
   return queryCatalog(context?.user_id, (db, filters) => db.transaction(() => {
     const { total } = db.query<{ total: number }, [string]>(`SELECT COUNT(*) AS total ${visibleCatalog}`).get(filters)!;
     if (total === 0) return $t("lotus.text_390f0780f7");
-    const pages = Math.ceil(total / pageSize);
+    const pages = Math.ceil(total / size);
     if (page > pages) return $t("lotus.text_e0dd1d987a", { "pages": pages });
-
     const rows = db.query<CatalogRow, [string, number, number]>(
       `SELECT key, keyWords ${visibleCatalog} ORDER BY key LIMIT ? OFFSET ?`,
-    ).all(filters, pageSize, (page - 1) * pageSize);
-    return [
-      $t("lotus.text_274edb770b", { "page": page, "pages": pages, "total": total }),
-      ...rows.map((row) => {
-        const aliases = keywords(row.keyWords).filter((word) => word !== row.key).slice(0, 3);
-        return aliases.length ? `${row.key} · ${aliases.join("、")}` : row.key;
-      }),
-      $t("lotus.text_ce6bb7c461"),
-    ].join("\n");
+    ).all(filters, explicitPage ? size : total, explicitPage ? (page - 1) * size : 0);
+    const texts: string[] = [];
+    for (let offset = 0; offset < rows.length; offset += size) {
+      texts.push([
+        $t("lotus.text_274edb770b", { "page": explicitPage ? page : offset / size + 1, "pages": pages, "total": total }),
+        ...rows.slice(offset, offset + size).map((row) => {
+          const aliases = keywords(row.keyWords).filter((word) => word !== row.key).slice(0, 3);
+          return aliases.length ? `${row.key} · ${aliases.join("、")}` : row.key;
+        }),
+        $t("lotus.text_ce6bb7c461"),
+      ].join("\n"));
+    }
+    return texts.length === 1 ? texts[0]! : {
+      type: "forward" as const, nodes: texts.map(text => [{ type: "text" as const, text }]),
+    };
   })());
 }
 
@@ -158,62 +163,6 @@ function requireTextMatch(row: TriggerRow, text: string): boolean {
   return /^(@\s*\d+\s*)+$/u.test(text) || /^(#\S+\s+[^#]+(?:\s+#\S+\s+[^#]+)*)$/u.test(text);
 }
 
-function illustratedCatalog(loadInfoCard?: LoadMemeInfoCard, signal?: AbortSignal) {
-  let rendered: { signature: string; cards: Promise<{ type: "image"; file: Uint8Array }[]> } | undefined;
-
-  async function pictures(argument: string, context?: CatalogContext) {
-    if (signal?.aborted) return;
-    if (!loadInfoCard) return list(argument, context);
-    const policy = currentPolicy(context?.user_id);
-    if (typeof policy === "string") return policy;
-    try {
-      const version = catalogVersion();
-      const hidden = JSON.stringify(policy.hidden);
-      const signature = JSON.stringify([version, hidden]);
-      if (!rendered || rendered.signature !== signature) {
-        const rows = withCatalog((db) => db.query<CatalogDetails, [string]>(
-          `SELECT * ${visibleCatalog} ORDER BY key`,
-        ).all(catalogFilters(db, policy.hidden)).flatMap((item): CatalogCardRow[] => {
-          const keyword = keywords(item.keyWords)[0];
-          if (!keyword) return [];
-          const types: CatalogCardRow["types"][number][] = [];
-          if (item.min_texts > 0) types.push("text");
-          if (item.min_images > 0) types.push("image");
-          if ((argsTypeFromParams(item.params) ?? json(item.args_type)) != null) types.push("arg");
-          return [{ keyword, types }];
-        }));
-        if (typeof rows === "string") return rows;
-        if (!rows.length) return list(argument, context);
-        const cards = (async () => {
-          const { renderCatalogCard, rowsPerCatalogCard } = await import("./catalog-card.ts");
-          const info = await loadInfoCard();
-          const replies: { type: "image"; file: Uint8Array }[] = [];
-          for (let offset = 0; offset < rows.length; offset += rowsPerCatalogCard) {
-            signal?.throwIfAborted();
-            const { png } = await renderCatalogCard(rows.slice(offset, offset + rowsPerCatalogCard), offset, rows.length, info);
-            replies.push({ type: "image", file: png });
-          }
-          return replies;
-        })();
-        rendered = { signature, cards };
-        void cards.catch(() => { if (rendered?.cards === cards) rendered = undefined; });
-      }
-      const cards = await rendered.cards;
-      if (signal?.aborted) return;
-      const current = currentPolicy(context?.user_id);
-      if (typeof current === "string") return current;
-      if (catalogVersion() !== version || JSON.stringify(current.hidden) !== hidden) {
-        return $t("lotus.text_a5b86f0948");
-      }
-      return cards.length === 1 ? cards[0] : { type: "forward" as const, nodes: cards, batchSize: 2 };
-    } catch {
-      if (!signal?.aborted) return list(argument, context);
-    }
-  }
-
-  return (argument: string, context?: CatalogContext) => !loadInfoCard || argument.trim()
-    ? list(argument, context) : pictures(argument, context);
-}
 
 type TriggerRow = Pick<CatalogDetails, "key" | "keyWords" | "min_texts" | "max_texts">;
 
@@ -555,7 +504,7 @@ function afterMemeBackend<T>(ensure: (() => void | Promise<void>) | undefined, r
 }
 
 function createMemeCommands(signal?: AbortSignal, loadInfoCard?: LoadMemeInfoCard, ensure?: () => void | Promise<void>) {
-  const listCatalog = illustratedCatalog(loadInfoCard, signal);
+  const listCatalog = list;
   const readCatalog = <T>(context: CatalogContext | undefined, read: () => T) =>
     afterMemeBackend(ensure, () => withReadyCatalog(context, signal, read));
   return {
@@ -574,7 +523,7 @@ function createMemeCommands(signal?: AbortSignal, loadInfoCard?: LoadMemeInfoCar
   };
 }
 
-async function memeFallback(message: string, context: FallbackContext, listCatalog: ReturnType<typeof illustratedCatalog>,
+async function memeFallback(message: string, context: FallbackContext, listCatalog: typeof list,
   signal?: AbortSignal, loadInfoCard?: LoadMemeInfoCard) {
   const input = message.trim();
   if (catalogList.test(input)) return withReadyCatalog(context, signal, () => listCatalog("", context));

@@ -145,9 +145,9 @@ test("从本机表情目录分页并查询详情，数据库保持不变", async
 
     Bun.env.LOTUS_MEME_DB = filename;
     Bun.env.LOTUS_MEME_CONFIG_DIR = directory;
-    expect(module.commands["#表情列表"]("")).toContain("表情列表 1/2（共 13 项）");
-    expect(module.commands["#表情列表"]("2")).toContain("meme-13 · 表情、样例");
-    expect(module.commands["#表情列表"]("3")).toBe("表情目录共有 2 页。");
+    expect(module.commands["#表情列表"]("")).toContain("表情列表 1/1（共 13 项）");
+    expect(module.commands["#表情列表"]("1")).toContain("meme-13 · 表情、样例");
+    expect(module.commands["#表情列表"]("3")).toBe("表情目录共有 1 页。");
     expect(await module.commands["#表情详情"]("meme-13")).toContain("图片：1–2 张");
     expect(await module.commands["#表情详情"]("missing")).toContain("没有找到对应表情");
     expect(await module.commands["#表情详情"]("别名13")).toContain("表情 meme-13");
@@ -430,6 +430,45 @@ blackList: ["meme-01", "别名13"]
     else Bun.env.LOTUS_MEME_DB = previousPath;
     if (previousConfiguration === undefined) delete Bun.env.LOTUS_MEME_CONFIG_DIR;
     else Bun.env.LOTUS_MEME_CONFIG_DIR = previousConfiguration;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("text catalog forwards every visible row once without rendering", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lotus-meme-text-list-"));
+  const filename = join(directory, "catalog.db");
+  const previous = { db: Bun.env.LOTUS_MEME_DB, config: Bun.env.LOTUS_MEME_CONFIG_DIR };
+  try {
+    const db = new Database(filename);
+    db.run(`CREATE TABLE ${nativeCatalogTable} (key TEXT PRIMARY KEY, keyWords TEXT,
+      min_images INTEGER, max_images INTEGER, min_texts INTEGER, max_texts INTEGER, params TEXT, info TEXT);
+      CREATE TABLE preset (name TEXT PRIMARY KEY, key TEXT, arg_name TEXT, arg_value TEXT);`);
+    const insert = db.query(`INSERT INTO ${nativeCatalogTable} VALUES (?, ?, 0, 1, 0, 1, NULL, NULL)`);
+    for (let index = 1; index <= 83; index++) {
+      insert.run(`fixture-${String(index).padStart(3, "0")}`, JSON.stringify([`keyword-${index}`]));
+    }
+    db.close();
+    Bun.env.LOTUS_MEME_DB = filename;
+    Bun.env.LOTUS_MEME_CONFIG_DIR = directory;
+    await writeFile(join(directory, "access.yaml"), 'blackListEnable: true\nblackList: [fixture-042]\n');
+    const reply = await module.commands["#表情列表"]("");
+    expect(typeof reply === "object" && reply?.type).toBe("forward");
+    if (typeof reply !== "object" || !reply || reply.type !== "forward") throw new Error("expected text forward");
+    expect(reply.nodes).toHaveLength(3);
+    const lines = reply.nodes.flatMap(node => {
+      expect(node).toHaveLength(1);
+      expect(node[0]?.type).toBe("text");
+      return node[0]!.text.split("\n").filter(line => line.startsWith("fixture-"));
+    });
+    expect(lines).toHaveLength(82);
+    expect(new Set(lines).size).toBe(82);
+    expect(lines[0]).toBe("fixture-001 · keyword-1");
+    expect(lines.at(-1)).toBe("fixture-083 · keyword-83");
+    expect(lines.some(line => line.startsWith("fixture-042"))).toBeFalse();
+    expect(module.commands["#表情列表"]("2")).toContain("表情列表 2/3（共 82 项）");
+  } finally {
+    if (previous.db === undefined) delete Bun.env.LOTUS_MEME_DB; else Bun.env.LOTUS_MEME_DB = previous.db;
+    if (previous.config === undefined) delete Bun.env.LOTUS_MEME_CONFIG_DIR; else Bun.env.LOTUS_MEME_CONFIG_DIR = previous.config;
     await rm(directory, { recursive: true, force: true });
   }
 });
