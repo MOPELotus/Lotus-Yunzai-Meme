@@ -69,6 +69,7 @@ export const petpet: MemeTemplate = {
   async preview(context) {
     context.signal.throwIfAborted();
     const canvas = new Canvas(500, 500);
+    canvas.gpu = false;
     const draw = canvas.getContext("2d");
     draw.fillStyle = "#ffffff";
     draw.fillRect(0, 0, 500, 500);

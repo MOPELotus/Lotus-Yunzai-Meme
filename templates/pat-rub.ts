@@ -1,6 +1,7 @@
 import { createTranslator as createTextTranslator } from "../../../packages/i18n/index.ts";
 import messageCatalog from "../i18n/zh-CN.json";
 const $t = createTextTranslator("meme", messageCatalog.messages);
+import { renderRgba } from "@lotus-yunzai/skia";
 import { Canvas, loadImage, type CanvasRenderingContext2D, type Image } from "skia-canvas";
 import type { MemeTemplate, MemeTemplateContext } from "../builtin-template.ts";
 import { readMemeImageSequence } from "./animated-input.ts";
@@ -63,14 +64,13 @@ async function compose(context: MemeTemplateContext, key: "pat" | "rub", width: 
     if (asset.width !== width || asset.height !== height) throw new Error($t("templates.pat-rub.text_181d08b1de"));
     return asset;
   }));
-  const canvas = new Canvas(width, height);
-  const draw = canvas.getContext("2d");
   const frames = [];
+  let mode: "auto" | "cpu" = "auto";
   for (const [index, pose] of order.entries()) {
     signal.throwIfAborted();
-    draw.clearRect(0, 0, width, height);
-    paint(draw, assets[pose]!, pose);
-    const rgba = await canvas.toBuffer("raw", { colorType: "rgba", premultiplied: false });
+    const result = await renderRgba(width, height, draw => paint(draw, assets[pose]!, pose), mode);
+    if (result.engine.renderer === "CPU") mode = "cpu";
+    const { rgba } = result;
     // GIF stores centiseconds; round timestamps so the full 85 ms cadence stays in sync.
     const start = Math.round(index * delayMs / 10);
     const end = Math.round((index + 1) * delayMs / 10);
@@ -100,6 +100,7 @@ function rubPicture(first: Image, second: Image, context: MemeTemplateContext) {
 async function checkerboard(signal: AbortSignal) {
   signal.throwIfAborted();
   const canvas = new Canvas(500, 500);
+  canvas.gpu = false;
   const draw = canvas.getContext("2d");
   draw.fillStyle = "#fff";
   draw.fillRect(0, 0, 500, 500);

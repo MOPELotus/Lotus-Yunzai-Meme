@@ -63,6 +63,7 @@ const funnyMirror: MemeTemplate = {
     for (const [index, coefficient] of coefficients.entries()) {
       const distorted = croppedDistortion(original.rgba, coefficient, borders[index]!, signal);
       const cropCanvas = new Canvas(distorted.width, distorted.height);
+      cropCanvas.gpu = false;
       cropCanvas.getContext("2d").putImageData(distorted, 0, 0);
       const { rgba } = await renderRgba(mirrorSize, mirrorSize, draw => {
         draw.imageSmoothingQuality = "high";

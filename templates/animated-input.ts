@@ -210,6 +210,7 @@ export async function readMemeImageSequence(file: File, signal: AbortSignal, tim
   }
   const { width, height, background, frames } = animation;
   const canvas = new Canvas(width, height);
+  canvas.gpu = false;
   const context = canvas.getContext("2d");
   const result: Image[] = [];
   let totalDelay = 0;

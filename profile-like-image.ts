@@ -1,3 +1,4 @@
+import { renderRgba } from "@lotus-yunzai/skia";
 import { builtinResourceDirectory } from "../../lib/builtin-resources.ts";
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapts the composition in yeyang52/yenai-plugin model/memes.js (zan, crawl, ganyu)
@@ -83,35 +84,38 @@ async function readTemplate(outcome: Outcome, { directory, signal, random = Math
 async function compose(avatar: Uint8Array, { family, art }: Template, renderScale: 1 | 4,
   signal?: AbortSignal): Promise<Uint8Array | undefined> {
   if (signal?.aborted || avatar.byteLength > maxAvatarBytes || !imageMime(avatar)) return;
-  const { Canvas, loadImage } = await import("skia-canvas");
+  const { Canvas, ImageData, loadImage } = await import("skia-canvas");
   const [face, frame] = await Promise.all([loadImage(Buffer.from(avatar)), loadImage(art)]);
   if (signal?.aborted || !face.width || !face.height || face.width > 4096 || face.height > 4096) return;
   const width = family === "ganyu" ? 700 : frame.width;
   const height = family === "ganyu" ? 598 : frame.height;
-  const canvas = new Canvas(width * renderScale, height * renderScale);
-  const ctx = canvas.getContext("2d");
-  ctx.scale(renderScale, renderScale);
-  // The Jimp renderer encoded a JPEG with black beneath transparent pixels.
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, width, height);
-  const crop = Math.min(face.width, face.height);
-  const cropX = (face.width - crop) / 2;
-  const cropY = (face.height - crop) / 2;
-  function coverAvatar(x: number, y: number, size: number) {
-    ctx.drawImage(face, cropX, cropY, crop, crop, x, y, size, size);
-  }
+  const { rgba } = await renderRgba(width * renderScale, height * renderScale, ctx => {
+    ctx.scale(renderScale, renderScale);
+    // The Jimp renderer encoded a JPEG with black beneath transparent pixels.
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, width, height);
+    const crop = Math.min(face.width, face.height);
+    const cropX = (face.width - crop) / 2;
+    const cropY = (face.height - crop) / 2;
+    function coverAvatar(x: number, y: number, size: number) {
+      ctx.drawImage(face, cropX, cropY, crop, crop, x, y, size, size);
+    }
 
-  if (family === "ganyu") {
-    coverAvatar(425, 327, 235);
-    ctx.drawImage(frame, 0, 0);
-  } else {
-    ctx.drawImage(frame, 0, 0);
-    const [x, y] = family === "bixin" ? [30, 300] : [0, 400];
-    ctx.beginPath();
-    ctx.arc(x + 50, y + 50, 50, 0, 2 * Math.PI);
-    ctx.clip();
-    coverAvatar(x, y, 100);
-  }
+    if (family === "ganyu") {
+      coverAvatar(425, 327, 235);
+      ctx.drawImage(frame, 0, 0);
+    } else {
+      ctx.drawImage(frame, 0, 0);
+      const [x, y] = family === "bixin" ? [30, 300] : [0, 400];
+      ctx.beginPath();
+      ctx.arc(x + 50, y + 50, 50, 0, 2 * Math.PI);
+      ctx.clip();
+      coverAvatar(x, y, 100);
+    }
+  });
+  const canvas = new Canvas(width * renderScale, height * renderScale);
+  canvas.gpu = false;
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), canvas.width, canvas.height), 0, 0);
   const jpeg = await canvas.toBuffer("jpeg", { quality: 1 });
   if (!signal?.aborted) return jpeg;
 }
