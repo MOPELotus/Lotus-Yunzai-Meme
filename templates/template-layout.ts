@@ -51,7 +51,7 @@ export async function registerMemeTypeface(context: MemeTemplateContext, asset: 
       try {
         const file = join(directory, "font.ttf");
         await writeFile(file, bytes, { mode: 0o600 });
-        if (!FontLibrary.use(registeredFamily, file).length) throw new Error($t("templates.template-layout.text_e8fd5b11dd"));
+        if (!FontLibrary.load(registeredFamily, [file]).length) throw new Error($t("templates.template-layout.text_e8fd5b11dd"));
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
