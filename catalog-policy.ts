@@ -42,7 +42,7 @@ export function configDirectory(): string {
   return directory ?? defaultDirectory;
 }
 
-export function catalogPolicy(userId: number | undefined, forGeneration = false) {
+export function catalogPolicy(userId: number | string | undefined, forGeneration = false) {
   const directory = configDirectory();
   const meme = readConfig(directory, "meme.yaml");
   const access = readConfig(directory, "access.yaml");

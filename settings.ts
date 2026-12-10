@@ -1,6 +1,9 @@
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("meme", messageCatalog.messages);
+import { isScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
+import { mayManageGameSettings } from "../../lib/scoped-game-settings.ts";
+import { memeActor, type MemeIdentityContext } from "./context-identity.ts";
 import { chmodSync, chownSync, closeSync, constants, fstatSync, fsyncSync, mkdirSync, mkdtempSync,
   openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +54,7 @@ const panelSections: readonly { title: string; file: string; fields: readonly Pa
 ];
 
 const settingCommand = /^#表情(?:合成)?设置\s*/u;
-export interface SettingsContext {
+export interface SettingsContext extends MemeIdentityContext {
   readonly isMaster?: boolean;
   readonly user_id?: number;
   readonly isBotMaster?: (userId: number) => boolean;
@@ -153,7 +156,7 @@ function panelValue(type: PanelSetting[2], value: unknown, excluded = isExcluded
       if (!Array.isArray(value) || !value.every(item => typeof item === "string" || Number.isSafeInteger(item))) break;
       const entries = value.map(item => typeof item === "string" ? item.trim() : item as number);
       if (type === "templates" ? entries.every(item => item !== "" && !excluded(String(item))) :
-        entries.every(item => /^[1-9]\d*$/u.test(String(item)) && Number.isSafeInteger(Number(item)))) return entries;
+        entries.every(item => validMemePolicyActor(String(item)))) return entries;
       break;
     }
     case "seconds": {
@@ -268,18 +271,31 @@ function show(setting: PanelSetting, value: unknown): string {
   return Array.isArray(value) && value.length ? value.map(String).join("、") : $t("settings.text_2f8267a89a");
 }
 
+function validMemePolicyActor(id: string): boolean {
+  return /^qqbot_[a-f0-9]{64}$/u.test(id) || /^[1-9]\d*$/u.test(id) && Number.isSafeInteger(Number(id));
+}
+
 function namesFor(argument: string, context: SettingsContext, users: boolean): string[] {
   if (!users) return argument.trim() ? [argument.trim()] : [];
   const parts = typeof context.message === "string" ? [] : context.message ?? [];
   const mentions = parts.flatMap((part) => part.type === "at" && part.qq != null ? [String(part.qq)] : []);
   if (!mentions.length && argument.trim()) mentions.push(argument.trim().replace(/^@\s*/u, ""));
-  return mentions.every((id) => /^[1-9]\d*$/u.test(id) && Number.isSafeInteger(Number(id)))
+  return mentions.every(validMemePolicyActor)
     ? [...new Set(mentions)] : [];
 }
 
 export function isMemeOwner(context: SettingsContext): boolean {
+  if (context.protocolMessage !== undefined && memeActor(context) === undefined) return false;
+  if (context.profileOwner !== undefined) return mayManageGameSettings(context);
+  if (context.protocolMessage !== undefined) return false;
   return context.isDelegated !== true && (context.isMaster === true ||
     (context.user_id !== undefined && context.isBotMaster?.(context.user_id) === true));
+}
+
+export function isMemeMaintainer(context: SettingsContext): boolean {
+  if (context.protocolMessage !== undefined && memeActor(context) === undefined) return false;
+  if (context.profileOwner !== undefined) return context.isDelegated !== true && isScopedBusinessIdentity(context.profileOwner) && context.profileOwner.current() && context.profileOwner.allows("host-maintenance");
+  return isMemeOwner(context);
 }
 
 function memeSettings(argument: string, context: SettingsContext): string | MemeReference {
@@ -345,6 +361,7 @@ function memeSettings(argument: string, context: SettingsContext): string | Meme
         const yaml = document.toString();
         const written = documentOf(yaml).values;
         if (!isDeepStrictEqual(written, { ...values, [key]: next })) throw new Error();
+        if (!isMemeOwner(context)) return $t("settings.text_5f9f117d1d");
         rewrite(directory, path, previous, yaml);
       }
       return `${title}：${show(setting, visibleSettingValue(setting, next, excluded))}`;

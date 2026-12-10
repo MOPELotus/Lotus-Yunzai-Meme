@@ -1,6 +1,7 @@
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("meme", messageCatalog.messages);
+import { memeActor, memeSignal, type MemeIdentityContext } from "./context-identity.ts";
 import type { Database } from "bun:sqlite";
 import type { LoadMemeInfoCard } from "./info-card-runtime.ts";
 import { catalogVersion, openMemeCatalogReader } from "./catalog-file.ts";
@@ -9,7 +10,7 @@ import { argsTypeFromParams, parseGenerationArgs, type PresetArgument } from "./
 import { buildGenerationBody, type GenerationInput } from "./generation.ts";
 import { generateMemeReply, requestMemePreview, type FallbackContext } from "./generate-reply.ts";
 
-import { handleMemeSettings, isMemeOwner } from "./settings.ts";
+import { handleMemeSettings, isMemeOwner, isMemeMaintainer } from "./settings.ts";
 import { helpReference, presentMemeReference } from "./reference-card.ts";
 import { presentMemeVersion } from "./version-card.ts";
 import { handleCatalogUpdate, prepareLocalCatalog } from "./catalog-update.ts";
@@ -46,7 +47,7 @@ const visibleCatalog = `${retainedCatalog}
        )
   )`;
 
-interface CatalogContext {
+interface CatalogContext extends MemeIdentityContext {
   readonly user_id?: number;
   readonly inlineImageByteLimit?: number;
 }
@@ -85,7 +86,7 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function currentPolicy(userId: number | undefined, forGeneration = false) {
+function currentPolicy(userId: number | string | undefined, forGeneration = false) {
   let policy: ReturnType<typeof catalogPolicy>;
   try {
     policy = catalogPolicy(userId, forGeneration);
@@ -114,7 +115,7 @@ function catalogFilters(db: Database, hidden: readonly string[]) {
 }
 
 function queryCatalog<T>(
-  userId: number | undefined,
+  userId: number | string | undefined,
   query: (db: Database, filters: string, hidden: readonly string[]) => T,
 ): T | string {
   const policy = currentPolicy(userId);
@@ -127,7 +128,7 @@ function list(argument: string, context?: CatalogContext) {
   const page = Number(explicitPage || "1");
   if (!Number.isSafeInteger(page) || page < 1) return $t("lotus.text_37347a1466");
   const size = pageSize;
-  return queryCatalog(context?.user_id, (db, filters) => db.transaction(() => {
+  return queryCatalog(memeActor(context), (db, filters) => db.transaction(() => {
     const { total } = db.query<{ total: number }, [string]>(`SELECT COUNT(*) AS total ${visibleCatalog}`).get(filters)!;
     if (total === 0) return $t("lotus.text_390f0780f7");
     const pages = Math.ceil(total / size);
@@ -239,9 +240,9 @@ export function resolveMemeTrigger(
   return { key: match.row.key, keyword: match.keyword, text: match.text };
 }
 
-function resolveTrigger(message: string, context?: CatalogContext, withParams = false) {
+function resolveTrigger(message: string, context?: CatalogContext, withParams = false, actor?: number | string) {
   const input = message.trim();
-  const policy = currentPolicy(context?.user_id, true);
+  const policy = currentPolicy(actor ?? memeActor(context), true);
   if (typeof policy === "string") return policy;
   if (policy.forceSharp && !input.startsWith("#")) return;
   const candidate = input.startsWith("#") ? input.slice(1) : input;
@@ -311,7 +312,7 @@ async function prepareResolvedRequest(match: ResolvedTrigger, input: GenerationI
 }
 
 export async function prepareMemeRequest(message: string, input: GenerationInput) {
-  const match = resolveTrigger(message, input, true);
+  const match = resolveTrigger(message, undefined, true, input.user_id);
   if (!match || typeof match === "string") return match;
   return prepareResolvedRequest(match, input);
 }
@@ -324,7 +325,7 @@ async function details(argument: string, context?: CatalogContext, signal?: Abor
 
   let version: string;
   try { version = catalogVersion(); } catch { return catalogUnavailable; }
-  const entry = queryCatalog(context?.user_id, (db, filters, hidden) => {
+  const entry = queryCatalog(memeActor(context), (db, filters, hidden) => {
     let row = db.query<CatalogDetails, [string, string]>(
       `SELECT * ${visibleCatalog} AND key = ?`,
     ).get(filters, key);
@@ -375,7 +376,7 @@ async function details(argument: string, context?: CatalogContext, signal?: Abor
   if (!provider) return failure;
   const preview = await requestMemePreview(row.key, provider, signal);
   if (signal?.aborted) return;
-  const policy = currentPolicy(context?.user_id);
+  const policy = currentPolicy(memeActor(context));
   if (typeof policy === "string") return policy;
   if ([row.key, ...aliases].some(name => policy.hidden.includes(name))) return excludedMemeTemplateMessage;
   try {
@@ -391,7 +392,7 @@ async function details(argument: string, context?: CatalogContext, signal?: Abor
 function search(argument: string, context?: CatalogContext) {
   const keyword = argument.trim().toLowerCase();
   if (!keyword) return $t("lotus.text_681ba4fa26");
-  const matches = queryCatalog(context?.user_id, (db, filters) => {
+  const matches = queryCatalog(memeActor(context), (db, filters) => {
     const rows = db.query<Pick<CatalogRow, "keyWords">, [string]>(`SELECT keyWords ${visibleCatalog}`).all(filters);
     return [...new Set(rows.flatMap((row) => keywords(row.keyWords)).filter((word) => word.toLowerCase().includes(keyword)))].sort();
   });
@@ -439,7 +440,7 @@ async function prepareRandomMeme(message: string, input: GenerationInput) {
 }
 
 async function usageReport(context: CatalogContext, loadInfoCard?: LoadMemeInfoCard) {
-  const report = queryCatalog(context.user_id, (db, filters) => {
+  const report = queryCatalog(memeActor(context), (db, filters) => {
     const counts = readMemeUsage(db);
     const denied = memeCatalogExclusions(db).keys;
     for (const key of counts.keys()) {
@@ -490,7 +491,7 @@ async function usageReport(context: CatalogContext, loadInfoCard?: LoadMemeInfoC
 
 function withReadyCatalog<T>(context: CatalogContext | undefined, signal: AbortSignal | undefined, read: () => T) {
   if (signal?.aborted) return;
-  const pending = typeof currentPolicy(context?.user_id) === "string" ? undefined : prepareLocalCatalog(signal);
+  const pending = typeof currentPolicy(memeActor(context)) === "string" ? undefined : prepareLocalCatalog(signal);
   return pending ? pending.then(() => signal?.aborted ? undefined : read()) : read();
 }
 
@@ -525,6 +526,8 @@ function createMemeCommands(signal?: AbortSignal, loadInfoCard?: LoadMemeInfoCar
 
 async function memeFallback(message: string, context: FallbackContext, listCatalog: typeof list,
   signal?: AbortSignal, loadInfoCard?: LoadMemeInfoCard) {
+  signal = memeSignal(context, signal);
+  if (signal.aborted) return;
   const input = message.trim();
   if (catalogList.test(input)) return withReadyCatalog(context, signal, () => listCatalog("", context));
   const detailMatch = catalogDetail.exec(input);
@@ -535,13 +538,14 @@ async function memeFallback(message: string, context: FallbackContext, listCatal
   if (helpCommand.test(input)) return presentMemeReference(helpReference(isMemeOwner(context)), loadInfoCard, signal);
   if (versionCommand.test(input)) return presentMemeVersion(loadInfoCard, signal, context.inlineImageByteLimit);
   const packageUpdate = packageUpdateCommand.exec(input);
-  if (packageUpdate) return isMemeOwner(context)
+  if (packageUpdate) return isMemeMaintainer(context)
     ? $t("lotus.text_6b5869bfd2", { "value1": packageUpdate[1] ?? "" }) : $t("lotus.text_49e5bee7de");
   const setting = handleMemeSettings(input, context);
   if (setting !== undefined) return typeof setting === "string" ? setting : presentMemeReference(setting, loadInfoCard, signal);
   const update = handleCatalogUpdate(message, context, signal);
   if (update !== undefined) return update;
-  if (context.user_id === undefined || context.message_type === "terminal") return;
+  const actor = memeActor(context);
+  if (actor === undefined || context.message_type === "terminal") return;
   let provider: ReturnType<typeof memeProvider>;
   try {
     provider = memeProvider();
@@ -551,7 +555,7 @@ async function memeFallback(message: string, context: FallbackContext, listCatal
   if (!provider) return;
   const random = randomMemeCommand.test(input);
   if (random || matchesLocalMemeTrigger(provider, input)) {
-    const policy = currentPolicy(context.user_id, true);
+    const policy = currentPolicy(actor, true);
     if (typeof policy === "string") return random ? policy : undefined;
     if (policy.forceSharp && !input.startsWith("#")) return;
 

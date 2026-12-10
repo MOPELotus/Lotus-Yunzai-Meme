@@ -6,6 +6,10 @@ Lotus-Yunzai 的内置 `meme` 模块。支持`#表情列表`、`#表情详情`�
 
 模板、原图和字体随模块提供，由机器人在本机用 Skia 合成。表情目录由内置模板生成，可用 `#表情更新资源` 重新载入。
 
+QQBot 支持附带图片、可读取的引用图片和纯文字模板合成，沿用启停、用户名单与模板禁用设置。协议未提供头像时会提示补图，不会把平台用户标识当作 QQ 号查询头像。QQBot 的合成设置与资源管理分别需要宿主显式授予设置、维护权限。
+
+完整用法见 [Lotus-Yunzai 帮助站点](https://www.lotusshared.cn/yunzai/)。
+
 ## 来源与许可
 
 本仓基于 ClarityJS 的 [清语表情](https://github.com/ClarityJS/meme-plugin) 及 [chinoyui 的续维护版本](https://github.com/chinoyui/meme-plugin/tree/39d3bd52daa4ad53d3b1586282cc1825bb66b996)，保留 Git 历史、原署名和 [GPL-3.0](LICENSE) 许可。

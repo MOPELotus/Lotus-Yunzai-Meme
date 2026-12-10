@@ -5,12 +5,13 @@ import { generationSettings } from "./catalog-policy.ts";
 import { parseGenerationArgs, type PresetArgument } from "./generation-args.ts";
 
 export interface GenerationInput {
-  readonly user_id: number;
+  readonly user_id: number | string;
   readonly isMaster: boolean;
   readonly mentions?: readonly (number | string)[];
   readonly images?: readonly Blob[];
   readonly hasMessageImage?: boolean;
-  readonly quoted?: { readonly userId: number; readonly images?: readonly Blob[] };
+  readonly missingImageHint?: string;
+  readonly quoted?: { readonly userId: number | string; readonly images?: readonly Blob[] };
   readonly avatar?: (user: string) => Promise<Blob | undefined>;
   readonly nickname?: (user: string) => Promise<string | undefined>;
   readonly gender?: (user: string) => Promise<"male" | "female" | "unknown" | undefined>;
@@ -112,7 +113,10 @@ export async function buildGenerationBody(
     if (params.max_images > 0) {
       const images = await assembleImages(key, aliases, users, params.min_images, params.max_images, input, settings);
       if (typeof images === "string") return images;
-      if (images.length < params.min_images) return $t("generation.text_7ecb81ab1b", { "min_images": params.min_images, "max_images": params.max_images });
+      if (images.length < params.min_images) {
+        const needed = $t("generation.text_7ecb81ab1b", { "min_images": params.min_images, "max_images": params.max_images });
+        return input.missingImageHint ? `${input.missingImageHint}\n${needed}` : needed;
+      }
       for (const [index, image] of images.entries()) body.append("images", image, `image${index}.png`);
     }
 

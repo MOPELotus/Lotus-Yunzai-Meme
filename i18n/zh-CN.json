@@ -438,6 +438,7 @@
     }
   },
   "messages": {
+    "generate-reply.protocol-avatar-unavailable": "当前协议未提供可用头像，请附带或引用图片后重试。",
     "backend-builtin-assets.text_372d18c0e4": "随模块的表情素材清单缺少 {name}。",
     "backend-builtin-assets.text_56c66fccc3": "无效的表情资源路径。",
     "backend-builtin-assets.text_a4d385351e": "随模块的表情素材缺失或校验失败 {name}。",

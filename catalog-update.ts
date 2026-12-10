@@ -6,7 +6,7 @@ import { existsSync, linkSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { catalogPath, catalogVersion, nativeCatalogTable } from "./catalog-file.ts";
 import { memeProvider, safeCatalogKey, sameMemeProvider } from "./catalog-policy.ts";
-import { isMemeOwner, type SettingsContext } from "./settings.ts";
+import { isMemeMaintainer, type SettingsContext } from "./settings.ts";
 import { keepMemeCatalogDenials, scanMemeCatalogExclusions } from "./catalog-exclusions.ts";
 import { isExcludedMemeTemplate } from "./template-policy.ts";
 
@@ -82,8 +82,9 @@ function addPresets(db: Database, keys: ReadonlySet<string>, presets: Presets, n
   return count;
 }
 
-async function updateCatalog(force: boolean, signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted();
+async function updateCatalog(force: boolean, signal?: AbortSignal, current = () => true): Promise<string> {
+  const verify = () => { signal?.throwIfAborted(); if (!current()) throw new DOMException("meme-maintenance-revoked", "AbortError"); };
+  verify();
   const provider = memeProvider();
   if (!provider) return $t("catalog-update.text_2267e2b079");
 
@@ -123,7 +124,7 @@ async function updateCatalog(force: boolean, signal?: AbortSignal): Promise<stri
     }
     const removed = [...kept].filter((key) => !local.has(key));
     const { preset } = await import("./models/Meme/preset.ts");
-    signal?.throwIfAborted();
+    verify();
     if (file !== catalogPath() || version !== catalogVersion(file) || !sameMemeProvider(provider, memeProvider())) throw new Error();
 
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -208,9 +209,9 @@ export function prepareLocalCatalog(signal?: AbortSignal): Promise<void> | undef
 export function handleCatalogUpdate(message: string, context: SettingsContext, signal?: AbortSignal): Promise<string> | string | undefined {
   const match = command.exec(message.trim());
   if (!match) return;
-  if (!isMemeOwner(context)) return $t("catalog-update.text_71a6f8513e");
+  if (!isMemeMaintainer(context)) return $t("catalog-update.text_71a6f8513e");
   const file = catalogPath();
   if (refreshes.has(file)) return $t("catalog-update.text_4793a83161");
-  return runRefresh(file, () => updateCatalog(match[1] !== undefined, signal))
+  return runRefresh(file, () => updateCatalog(match[1] !== undefined, signal, () => isMemeMaintainer(context)))
     .catch(() => $t("catalog-update.text_cf08ec79f4"));
 }

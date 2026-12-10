@@ -1,6 +1,8 @@
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("meme", messageCatalog.messages);
+import { memeActor, memeSignal, type MemeIdentityContext } from "./context-identity.ts";
+import { isMemeOwner } from "./settings.ts";
 import { MemeTemplateFeedback } from "./builtin-template.ts";
 import { catalogPath } from "./catalog-file.ts";
 import { isExcludedMemeCatalogKey } from "./catalog-exclusions.ts";
@@ -18,7 +20,7 @@ type PreparedRequest = {
   readonly summary?: string;
 };
 
-export interface FallbackContext {
+export interface FallbackContext extends MemeIdentityContext {
   readonly message_type: "terminal" | "group" | "private";
   readonly user_id?: number;
   readonly inlineImageByteLimit?: number;
@@ -27,7 +29,8 @@ export interface FallbackContext {
   readonly isBotMaster: (userId: number) => boolean;
   readonly message?: string | readonly InboundSegment[];
   readonly reply_id?: number | string;
-  readonly lookupReply?: () => Promise<{ user_id: number; message: readonly InboundSegment[] } | undefined>;
+  readonly lookupReply?: () => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
+  readonly lookupMediaReply?: (signal: AbortSignal) => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
   readonly sender?: Readonly<Record<string, unknown>>;
 }
 
@@ -204,9 +207,12 @@ export async function generateMemeReply(
   provider: LocalMemeProvider,
   signal?: AbortSignal,
 ): Promise<GenerationMessage | { type: "quoted"; message: GenerationMessage } | string | undefined> {
-  const userId = context.user_id;
-  if (userId === undefined || signal?.aborted) return;
+  const userId = memeActor(context);
+  signal = memeSignal(context, signal);
+  if (userId === undefined || signal.aborted) return;
+  const numericQQ = typeof userId === "number" && context.protocolMessage === undefined;
 
+  const active = () => !signal!.aborted && memeActor(context) === userId;
   let errorReply = true;
   try {
     const settings = generationSettings();
@@ -215,37 +221,39 @@ export async function generateMemeReply(
     const mediaBudget = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let quoted: GenerationInput["quoted"];
     if (settings.quotedImages && context.reply_id !== undefined) {
-      const source = await context.lookupReply?.();
-      if (signal?.aborted) return;
+      const source = context.lookupMediaReply ? await context.lookupMediaReply(mediaBudget) : await context.lookupReply?.();
+      if (!active()) return;
       if (!source) return errorReply ? $t("generate-reply.text_5263c5128f") : undefined;
       const images = await imagesIn(source.message, mediaBudget);
-      if (signal?.aborted) return;
+      if (!active()) return;
       if (!images) return errorReply ? $t("generate-reply.text_ab44459668") : undefined;
-      quoted = { userId: source.user_id, images };
+      quoted = { userId: numericQQ && source.user_id !== undefined ? source.user_id : "protocol-quoted", images };
     }
 
     const segments: readonly InboundSegment[] = Array.isArray(context.message) ? context.message : [];
     const images = settings.imagesInMessage ? await imagesIn(segments, mediaBudget) : [];
-    if (signal?.aborted) return;
+    if (!active()) return;
     if (!images) return errorReply ? $t("generate-reply.text_cbbb3415cf") : undefined;
     const mentions = segments.flatMap((part) =>
       part.type === "at" && (typeof part.qq === "number" || typeof part.qq === "string") ? [part.qq] : []);
     const avatars = new Map<string, Promise<Blob | undefined>>();
     const prepared = await prepare({
       user_id: userId,
-      isMaster: context.isDelegated !== true && (context.isMaster || context.isBotMaster(userId)),
+      isMaster: isMemeOwner(context),
       mentions,
       images,
       hasMessageImage: segments.some((part) => part.type === "image"),
+      ...(!numericQQ ? { missingImageHint: $t("generate-reply.protocol-avatar-unavailable") } : {}),
       quoted,
       avatar: (user) => {
+        if (!numericQQ) return Promise.resolve(undefined);
         const cached = avatars.get(user);
         if (cached) return cached;
         const pending = fetchAvatar(user, { signal: mediaBudget, cache: settings.avatarCache });
         avatars.set(user, pending);
         return pending;
       },
-      isTargetMaster: (id) => Number.isSafeInteger(Number(id)) && context.isBotMaster(Number(id)),
+      isTargetMaster: (id) => numericQQ && Number.isSafeInteger(Number(id)) && context.isBotMaster(Number(id)),
       gender: async (id) => {
         if (id !== String(userId)) return;
         const gender = context.sender?.sex;
@@ -257,20 +265,20 @@ export async function generateMemeReply(
         return typeof name === "string" ? name : undefined;
       },
     });
-    if (signal?.aborted) return;
+    if (!active()) return;
     if (!prepared || typeof prepared === "string") return errorReply ? prepared : undefined;
 
     if (isExcludedMemeCatalogKey(prepared.key)) return;
     const catalog = catalogPath();
     const bytes = await requestMemeImage(prepared, provider, signal);
-    if (bytes && !signal?.aborted) {
+    if (bytes && active()) {
       recordGeneratedMeme(prepared.key, catalog);
       const image: Image = { type: "image", file: bytes };
       const message: GenerationMessage = prepared.summary ? [prepared.summary, image] : image;
       return prepared.quote ? { type: "quoted", message } : message;
     }
   } catch (error) {
-    if (error instanceof MemeTemplateFeedback && errorReply && !signal?.aborted) return error.message;
+    if (error instanceof MemeTemplateFeedback && errorReply && active()) return error.message;
   }
-  return errorReply && !signal?.aborted ? $t("generate-reply.text_95c831b67d") : undefined;
+  return errorReply && active() ? $t("generate-reply.text_95c831b67d") : undefined;
 }
