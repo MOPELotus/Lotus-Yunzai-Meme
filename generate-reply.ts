@@ -31,6 +31,7 @@ export interface FallbackContext extends MemeIdentityContext {
   readonly reply_id?: number | string;
   readonly lookupReply?: () => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
   readonly lookupMediaReply?: (signal: AbortSignal) => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
+  readonly readCharacterGalleryImages?: () => Promise<readonly (Uint8Array | undefined)[] | "too-many">;
   readonly protocolAvatar?: (actorId?: string, signal?: AbortSignal) => Promise<Uint8Array | undefined>;
   readonly protocolQuote?: (signal: AbortSignal) => Promise<{ actor: string; actorProfile?: { avatar?: string; username?: string; bot?: boolean }; messageId: string; message: readonly InboundSegment[] } | undefined>;
   readonly sender?: Readonly<Record<string, unknown>>;
@@ -236,7 +237,24 @@ export async function generateMemeReply(
     }
 
     const segments: readonly InboundSegment[] = Array.isArray(context.message) ? context.message : [];
-    const images = settings.imagesInMessage ? await imagesIn(segments, mediaBudget) : [];
+    let images: Blob[] | undefined = [];
+    if (settings.imagesInMessage) {
+      const references = !numericQQ && segments.some(part => part.type === "image" && typeof part.protocol_id === "string");
+      if (references) {
+        const expected = context.protocolMessage?.parts.filter(part => part.type === "image").length ?? 0;
+        const downloaded = expected > 0 && expected <= 5 ? await context.readCharacterGalleryImages?.() : undefined;
+        if (!active() || mediaBudget.aborted) return;
+        if (!downloaded || downloaded === "too-many" || downloaded.length !== expected) images = undefined;
+        else {
+          images = [];
+          for (const bytes of downloaded) {
+            const type = bytes instanceof Uint8Array && bytes.byteLength <= maxImageBytes ? imageMime(bytes) : undefined;
+            if (!type || !bytes) { images = undefined; break; }
+            images.push(new Blob([new Uint8Array(bytes)], { type }));
+          }
+        }
+      } else images = await imagesIn(segments, mediaBudget);
+    }
     if (!active()) return;
     if (!images) return errorReply ? $t("generate-reply.text_cbbb3415cf") : undefined;
     const protocolMentions = context.protocolMessage?.parts.flatMap(part => part.type === "mention" ? [part.id] : []) ?? [];

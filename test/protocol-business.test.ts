@@ -121,3 +121,44 @@ test('QQBot protocol quotes preserve raw actor and byte images, with avatar fall
  const stale=await generateMemeReply({...base,message:[],calculationSignal:abort.signal,protocolAvatar:async()=>{abort.abort();return png;}},input=>prepareMemeRequest('#合成图',input),provider);
  expect(stale).toBeUndefined();expect(rendered).toHaveLength(2);
 }));
+
+test('QQBot real protocol_id ingress downloads only through the controlled dispatcher reader before meme generation',()=>fixture(async(_root,_provider,rendered)=>{
+ const {CommandRegistry}=await import('../../../lib/commands.ts');
+ const {createOptionalProtocolDispatcher}=await import('../../../lib/adapters/optional-protocol-dispatch.ts');
+ let downloads=0,failSecond=false;const sent:unknown[]=[];
+ const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(){downloads++;return new Response(png,{headers:{'content-type':'image/png'}});}});
+ try{
+  const base=context().protocolMessage!,input={...base,parts:[{type:'text' as const,text:'#合成图'},{type:'image' as const,id:'actual-provider-reference'}]};
+  const dispatch=createOptionalProtocolDispatcher(new CommandRegistry(),()=>true,{
+   readAttachment:async(message,part,signal)=>{expect(message.parts.includes(part)).toBe(true);expect(part.id).toBe('actual-provider-reference');if(failSecond)return;return new Uint8Array(await(await fetch(`http://127.0.0.1:${server.port}/controlled`,{signal})).arrayBuffer());},
+   business:async(_message,event)=>{
+    expect(event.user_id).toBeUndefined();
+    expect(event.message).toContainEqual({type:'image',protocol_id:'actual-provider-reference',name:undefined});
+    const output=await commands.fallback('#合成图',{...event,isBotMaster:()=>false} as unknown as FallbackContext);
+    if(output)await event.reply(output as never);return true;
+   },
+  });
+  const life=new AbortController();
+  await dispatch(input,life.signal,async(parts)=>{sent.push(parts);return{status:'accepted',messageId:'receipt'};});
+  expect(downloads).toBe(1);expect(rendered).toHaveLength(1);expect(rendered[0]?.getAll('images')).toHaveLength(1);
+  failSecond=true;
+  await dispatch({...input,messageId:'new'},life.signal,async(parts)=>{sent.push(parts);return{status:'accepted',messageId:'receipt2'};});
+  expect(rendered).toHaveLength(1);expect(JSON.stringify(sent.at(-1))).toContain('图片');
+  life.abort();
+ }finally{server.stop(true);}
+}));
+
+test('QQBot ingress rejects missing, partial, invalid and excessive image reads before provider generation',()=>fixture(async(_root,provider,rendered)=>{
+ const base=context(),raw=base.protocolMessage!;
+ const make=(count:number)=>({...base,message:Array.from({length:count},(_,i)=>({type:'image',protocol_id:`ref-${i}`})),protocolMessage:{...raw,parts:Array.from({length:count},(_,i)=>({type:'image' as const,id:`ref-${i}`}))}});
+ for(const bytes of [[png], [png,undefined], [png,Uint8Array.of(1)], 'too-many'] as const){
+  const reply=await generateMemeReply({...make(2),readCharacterGalleryImages:async()=>bytes},input=>prepareMemeRequest('#合成图',input),provider);
+  expect(typeof reply).toBe('string');expect(reply).toContain('图片');
+ }
+ let called=0;
+ await generateMemeReply({...make(6),readCharacterGalleryImages:async()=>{called++;return[];}},input=>prepareMemeRequest('#合成图',input),provider);
+ expect(called).toBe(0);expect(rendered).toEqual([]);
+ const abort=new AbortController();
+ expect(await generateMemeReply({...make(1),calculationSignal:abort.signal,readCharacterGalleryImages:async()=>{abort.abort();return[png];}},input=>prepareMemeRequest('#合成图',input),provider)).toBeUndefined();
+ expect(rendered).toEqual([]);
+}));
