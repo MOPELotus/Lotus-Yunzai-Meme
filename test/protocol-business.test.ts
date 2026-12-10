@@ -67,7 +67,7 @@ test('QQBot quote images use protocol media reader and missing avatars never cal
 
 test('QQBot authenticated permissions and revocation enforce generation/settings/maintenance boundaries',()=>fixture(async(root,provider,rendered)=>{
  const base=context(),current={value:true};
- const cap=(permissions:readonly ('game-settings'|'host-maintenance')[]=[])=>issueScopedBusinessIdentity({realmKey:'b'.repeat(64),principal:'a'.repeat(64),storageOwnerKey:'qqbot_'+'a'.repeat(64),conversationKey:protocolConversationKey(base.protocolMessage!),authRevision:'fixture',dataRoot:root,store:{} as never,current:()=>current.value,signal:new AbortController().signal,permissions});
+ const cap=(permissions:readonly ('game-settings'|'host-maintenance')[]=[])=>issueScopedBusinessIdentity({realmKey:'b'.repeat(64),principal:'a'.repeat(64),storageOwnerKey:'qqbot_'+'a'.repeat(64),conversationKey:protocolConversationKey(base.protocolMessage!),authRevision:'fixture',protocolActor:base.protocolMessage!.actor,dataRoot:root,store:{} as never,current:()=>current.value,signal:new AbortController().signal,permissions});
  const denied={...base,profileOwner:cap(),isMaster:true};
  expect(isMemeOwner(denied)).toBe(false);expect(isMemeMaintainer(denied)).toBe(false);
  const allowed={...base,profileOwner:cap(['game-settings'])};
@@ -78,6 +78,11 @@ test('QQBot authenticated permissions and revocation enforce generation/settings
  expect(isMemeOwner({...allowed,isDelegated:true})).toBe(false);
  expect(memeActor({...base,profileOwner:{} as never,user_id:42})).toBeUndefined();
  expect(memeActor({...allowed,protocolMessage:{...base.protocolMessage!,conversation:{kind:'private',id:'other'}}})).toBeUndefined();
+ const crossActor={...allowed,user_id:42,isMaster:true,protocolMessage:{...base.protocolMessage!,actor:'different-actor'}};
+ expect(memeActor(crossActor)).toBeUndefined();expect(isMemeOwner(crossActor)).toBe(false);expect(isMemeMaintainer(crossActor)).toBe(false);
+ expect(await commands.fallback('#合成图',crossActor)).toBeUndefined();
+ expect(await generateMemeReply(crossActor,input=>prepareMemeRequest('#合成图',input),provider)).toBeUndefined();
+ expect(rendered).toEqual([]);
  const result=await generateMemeReply(allowed,async(input)=>{const prepared=await prepareMemeRequest('#合成图',input);current.value=false;return prepared;},provider);
  expect(result).toBeUndefined();expect(rendered).toEqual([]);
  current.value=true;
