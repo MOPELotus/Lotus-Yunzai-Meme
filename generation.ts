@@ -7,6 +7,7 @@ import { parseGenerationArgs, type PresetArgument } from "./generation-args.ts";
 export interface GenerationInput {
   readonly user_id: number | string;
   readonly isMaster: boolean;
+  readonly protocolActorIds?: readonly string[];
   readonly mentions?: readonly (number | string)[];
   readonly images?: readonly Blob[];
   readonly hasMessageImage?: boolean;
@@ -91,7 +92,7 @@ export async function buildGenerationBody(
   }
   const typedMentions = [...text.matchAll(/@\s*(\d+)/gu)].map((match) => match[1]!);
   const users = [...new Set([...(input.mentions ?? []).map(String), ...typedMentions])]
-    .filter((id) => /^\d+$/u.test(id) && id !== String(input.quoted?.userId));
+    .filter((id) => (input.protocolActorIds ? input.protocolActorIds.includes(id) : /^\d+$/u.test(id)) && id !== String(input.quoted?.userId));
   const message = text.replace(/@\s*\d+/gu, "").trim();
   if (preset && params.args_type == null) return $t("generation.text_14017f4307");
   const parsed = params.args_type == null ? undefined : parseGenerationArgs(params.args_type, message, preset);

@@ -93,3 +93,31 @@ test('QQBot authenticated permissions and revocation enforce generation/settings
   expect(await readFile(join(root,'catalog.db'))).toEqual(original);
  }finally{unpublish();}
 }));
+
+test('QQBot official avatar hooks receive self or trusted raw actors, never business hashes or typed IDs',()=>fixture(async(_root,provider,rendered)=>{
+ const requests:(string|undefined)[]=[];
+ const base=context();
+ const avatar=async(actor?:string)=>{requests.push(actor);return png;};
+ expect(await generateMemeReply({...base,message:[],protocolAvatar:avatar},input=>prepareMemeRequest('#合成图',input),provider)).toEqual({type:'image',file:png});
+ expect(requests).toEqual([undefined]);
+ requests.length=0;
+ const mentioned={...base,message:[],protocolAvatar:avatar,protocolMessage:{...base.protocolMessage!,parts:[{type:'mention' as const,id:'raw-platform-actor'}]}};
+ expect(await generateMemeReply(mentioned,input=>prepareMemeRequest('#合成图',input),provider)).toEqual({type:'image',file:png});
+ expect(requests).toContain('raw-platform-actor');expect(requests.every(id=>id===undefined||id==='raw-platform-actor')).toBe(true);
+ requests.length=0;
+ await generateMemeReply({...base,message:[],protocolAvatar:avatar},input=>prepareMemeRequest('#合成图 @12345',input),provider);
+ expect(requests).toEqual([undefined]);
+ expect(rendered).toHaveLength(3);
+}));
+
+test('QQBot protocol quotes preserve raw actor and byte images, with avatar fallback only through official capability',()=>fixture(async(_root,provider,rendered)=>{
+ const base=context(),requests:(string|undefined)[]=[];
+ const quoted={...base,message:[],protocolMessage:{...base.protocolMessage!,replyTo:'raw-message-id'},protocolAvatar:async(actor?:string)=>{requests.push(actor);return png;},protocolQuote:async()=>({actor:'quoted-raw-actor',actorProfile:{username:'Quoted user'},messageId:'raw-message-id',message:[{type:'image',file:png}]})};
+ expect(await generateMemeReply(quoted,input=>prepareMemeRequest('#合成图',input),provider)).toEqual({type:'image',file:png});
+ expect(requests).toEqual([]);
+ expect(await generateMemeReply({...quoted,protocolQuote:async()=>({actor:'quoted-raw-actor',messageId:'raw-message-id',message:[]})},input=>prepareMemeRequest('#合成图',input),provider)).toEqual({type:'image',file:png});
+ expect(requests).toEqual(['quoted-raw-actor']);expect(rendered).toHaveLength(2);
+ const abort=new AbortController();
+ const stale=await generateMemeReply({...base,message:[],calculationSignal:abort.signal,protocolAvatar:async()=>{abort.abort();return png;}},input=>prepareMemeRequest('#合成图',input),provider);
+ expect(stale).toBeUndefined();expect(rendered).toHaveLength(2);
+}));

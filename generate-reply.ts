@@ -31,6 +31,8 @@ export interface FallbackContext extends MemeIdentityContext {
   readonly reply_id?: number | string;
   readonly lookupReply?: () => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
   readonly lookupMediaReply?: (signal: AbortSignal) => Promise<{ user_id?: number; message: readonly InboundSegment[] } | undefined>;
+  readonly protocolAvatar?: (actorId?: string, signal?: AbortSignal) => Promise<Uint8Array | undefined>;
+  readonly protocolQuote?: (signal: AbortSignal) => Promise<{ actor: string; actorProfile?: { avatar?: string; username?: string; bot?: boolean }; messageId: string; message: readonly InboundSegment[] } | undefined>;
   readonly sender?: Readonly<Record<string, unknown>>;
 }
 
@@ -220,33 +222,49 @@ export async function generateMemeReply(
     const timeout = AbortSignal.timeout(8_000);
     const mediaBudget = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let quoted: GenerationInput["quoted"];
-    if (settings.quotedImages && context.reply_id !== undefined) {
-      const source = context.lookupMediaReply ? await context.lookupMediaReply(mediaBudget) : await context.lookupReply?.();
+    let quotedActor: string | undefined;
+    let quotedName: string | undefined;
+    if (settings.quotedImages && (context.reply_id !== undefined || context.protocolMessage?.replyTo !== undefined)) {
+      const source = !numericQQ && context.protocolQuote ? await context.protocolQuote(mediaBudget) : context.lookupMediaReply ? await context.lookupMediaReply(mediaBudget) : await context.lookupReply?.();
       if (!active()) return;
       if (!source) return errorReply ? $t("generate-reply.text_5263c5128f") : undefined;
       const images = await imagesIn(source.message, mediaBudget);
       if (!active()) return;
       if (!images) return errorReply ? $t("generate-reply.text_ab44459668") : undefined;
-      quoted = { userId: numericQQ && source.user_id !== undefined ? source.user_id : "protocol-quoted", images };
+      if (!numericQQ && "actor" in source) { quotedActor = source.actor; quotedName = source.actorProfile?.username; }
+      quoted = { userId: numericQQ && "user_id" in source && source.user_id !== undefined ? source.user_id : quotedActor ?? "protocol-quoted", images };
     }
 
     const segments: readonly InboundSegment[] = Array.isArray(context.message) ? context.message : [];
     const images = settings.imagesInMessage ? await imagesIn(segments, mediaBudget) : [];
     if (!active()) return;
     if (!images) return errorReply ? $t("generate-reply.text_cbbb3415cf") : undefined;
-    const mentions = segments.flatMap((part) =>
-      part.type === "at" && (typeof part.qq === "number" || typeof part.qq === "string") ? [part.qq] : []);
+    const protocolMentions = context.protocolMessage?.parts.flatMap(part => part.type === "mention" ? [part.id] : []) ?? [];
+    const allowedActors = new Set([...protocolMentions, ...(quotedActor ? [quotedActor] : [])]);
+    const mentions = numericQQ ? segments.flatMap((part) =>
+      part.type === "at" && (typeof part.qq === "number" || typeof part.qq === "string") ? [part.qq] : []) : protocolMentions;
     const avatars = new Map<string, Promise<Blob | undefined>>();
     const prepared = await prepare({
       user_id: userId,
       isMaster: isMemeOwner(context),
       mentions,
+      ...(!numericQQ ? { protocolActorIds: [...allowedActors] } : {}),
       images,
       hasMessageImage: segments.some((part) => part.type === "image"),
       ...(!numericQQ ? { missingImageHint: $t("generate-reply.protocol-avatar-unavailable") } : {}),
       quoted,
       avatar: (user) => {
-        if (!numericQQ) return Promise.resolve(undefined);
+        if (!numericQQ) {
+          if (!context.protocolAvatar || !active() || mediaBudget.aborted) return Promise.resolve(undefined);
+          const self = user === String(userId);
+          if (!self && !allowedActors.has(user)) return Promise.resolve(undefined);
+          const cached = avatars.get(user); if (cached) return cached;
+          const pending = context.protocolAvatar(self ? undefined : user, mediaBudget).then(bytes => {
+            if (!active() || mediaBudget.aborted || !bytes || bytes.byteLength > maxAvatarBytes) return;
+            const type = imageMime(bytes); if (type) return new Blob([new Uint8Array(bytes)], { type });
+          }).catch(() => undefined);
+          avatars.set(user, pending); return pending;
+        }
         const cached = avatars.get(user);
         if (cached) return cached;
         const pending = fetchAvatar(user, { signal: mediaBudget, cache: settings.avatarCache });
@@ -260,6 +278,7 @@ export async function generateMemeReply(
         if (gender === "male" || gender === "female") return gender;
       },
       nickname: async (id) => {
+        if (!numericQQ && id === quotedActor) return quotedName;
         if (id !== String(userId)) return;
         const name = context.sender?.card || context.sender?.nickname;
         return typeof name === "string" ? name : undefined;
