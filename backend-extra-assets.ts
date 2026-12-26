@@ -31,6 +31,7 @@ import { anyliewLocalCanvasAssets, hanbaomaodieCanvasAssets } from "./backend-lo
 import { anyliewTwoLayerAnimationAssets } from "./backend-two-layer-animation-assets.ts";
 import { tudouShortAnimationAssets } from "./backend-tudou-short-animation-assets.ts";
 import { tudouPortraitAnimationAssets, tudouWelcomeAsset } from "./backend-tudou-portrait-animation-assets.ts";
+import { originalAnimationAssets } from "./backend-original-animation-assets.ts";
 
 // Only assets used by registered templates are individually pinned.
 const anyliewRevision = "33bf418ac2ccd416be70faf9a13e97befb7703a8";
@@ -112,6 +113,7 @@ const anyliewAssets = [
 export const extraMemeAssets: ReadonlyMap<string, ExtraMemeAsset> = new Map<string, ExtraMemeAsset>([
   ...archiveOverlayAssets,
   ...pjskAssets,
+  ...originalAnimationAssets,
   ...legacyFixedPoseAssets,
   ...anyliewAssets.map(([path, digest]) => [`images/anyliew/${path}`, { path, digest, sources: anyliewBase }] as const),
   ["images/anyliew/emoji/new_goodnews/images/legacy-0.png", {

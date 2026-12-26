@@ -91,6 +91,8 @@ import { timedOverlayMemeTemplates } from "./timed-overlays.ts";
 import { legacyPhotoScenes } from "./legacy-photo-scenes.ts";
 import { louvreMemeTemplate } from "./louvre.ts";
 import { waveMemeTemplate } from "./wave.ts";
+import { tailRotateTemplate } from "./tail-rotate.ts";
+import { nailoongSnowballsTemplate } from "./nailoong-snowballs.ts";
 
 export const builtinMemeTemplates: readonly MemeTemplate[] = [
   ...payPosterMemeTemplates,
@@ -107,6 +109,8 @@ export const builtinMemeTemplates: readonly MemeTemplate[] = [
   ...rotatingAvatarTemplates,
   ...motionMemeTemplates,
   ...offsetMotionMemeTemplates,
+  tailRotateTemplate,
+  nailoongSnowballsTemplate,
   ...mirrorFlashMemeTemplates,
   waveMemeTemplate,
   ...overlayMemeTemplates,

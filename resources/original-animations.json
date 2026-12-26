@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "assets": [
+    {
+      "path": "images/lotus/nailoong_snowballs/sprites.png",
+      "sha256": "0df2867776763dfc43cff1b5709198af569e607eb9f1a3ad4614940d54c3222a",
+      "generator": "OpenAI imagegen",
+      "description": "透明四姿态角色贴图由OpenAI内置imagegen新生成，未输入参考图，保留生成透明alpha并通过content digest绑定本仓。",
+      "referenceImages": [],
+      "transparentBackground": true,
+      "license": "GPL-3.0-only",
+      "prompt": "Use case: illustration-story. Asset type: transparent sprite sheet for an avatar snowball throwing GIF in a chat bot. Primary request: create a newly drawn clean cartoon sprite sheet of 奶龙 (Nailoong), the familiar adorable chubby yellow pear-shaped cartoon dragon with a rounded muzzle, large expressive eyes, tiny horns, short limbs, cream belly. This is NEW artwork, not a screenshot or tracing from an existing animation. Layout: exactly four equal square cells in a perfectly regular 2 columns by 2 rows grid. The same full-body character at identical scale in every cell, centered, no parts touch a cell edge; neutral front three-quarter view, facing toward viewer's right. Poses in reading order: 1 relaxed with hands in front ready to scoop snow; 2 right arm drawn back and raised high with open palm ready to hold a snowball; 3 energetic forward throwing follow-through with that arm extended toward viewer's right, hand empty; 4 smiling relaxed recovery pose with both arms lowered. Keep body and feet aligned across cells. Crisp dark orange-brown outlines, soft yellow shading, joyful expressions, high-quality readable sticker art. Background: genuinely transparent alpha, absolutely no background rectangle, checkerboard, ground, snow, shadow plane, or backdrop. No ball, no snowball, no other objects, no text, no labels, no border, no grid lines, no watermark. Each character entirely contained in its own equal cell with plenty of transparent padding. No sound or music.",
+      "sheet": {
+        "width": 1330,
+        "height": 1182,
+        "columns": 2,
+        "rows": 2
+      }
+    }
+  ]
+}

@@ -9,4 +9,8 @@
 - **头像框素材**：沿用 [anyliew 的素材与原构图](https://github.com/anyliew/meme_emoji/tree/33bf418ac2ccd416be70faf9a13e97befb7703a8)。
 - **其他许可**：[LICENSE-Tudou](LICENSE-Tudou)。
 
+- 已采用·原生绘图：尾巴旋转为本仓新原创的蓝色尾巴绘图，随本仓GPL-3.0发布。
+- 已采用·生成插画：奶龙扔雪球使用OpenAI imagegen新生成的四姿态插画并通过content digest绑定本仓，随本仓GPL-3.0发布（记录于resources/original-animations.json），角色本身不宣称由本项目原创。
+- 仅参考：[F28 deekseep_rotate](https://github.com/anyliew/meme_emoji/tree/0b34b3b42115dcaae91b573bcbe86ac835e81c75/emoji/deekseep_rotate)与[F29 nailoong_snowballs](https://github.com/anyliew/meme_emoji/tree/1f1e332f9b3de3a5a9dae3e807bb95936acbc319/emoji/nailoong_snowballs)仅用于功能命名与节奏参考；上游根LICENSE为MeetWq署名MIT，但其README注明图片源于互联网且限制商用，因未核得原PNG独立授权，本次未采用这些PNG。
+
 详细说明见 [README.md](README.md)。
