@@ -14,3 +14,11 @@
 - 仅参考：[F28 deekseep_rotate](https://github.com/anyliew/meme_emoji/tree/0b34b3b42115dcaae91b573bcbe86ac835e81c75/emoji/deekseep_rotate)与[F29 nailoong_snowballs](https://github.com/anyliew/meme_emoji/tree/1f1e332f9b3de3a5a9dae3e807bb95936acbc319/emoji/nailoong_snowballs)仅用于功能命名与节奏参考；上游根LICENSE为MeetWq署名MIT，但其README注明图片源于互联网且限制商用，因未核得原PNG独立授权，本次未采用这些PNG。
 
 详细说明见 [README.md](README.md)。
+
+## 内置字体资源
+
+- **Noto Color Emoji**：当前采用稳定 2D 版 `2.057`（发布 tag `v2026-09-24-unicode18_0`），固定提交 `e20cbc2bbec1926686be9f9bee7d1d2cfa1fea0e`，实际路径 `2D/fonts/NotoColorEmoji.ttf`，原来源 `https://github.com/googlefonts/noto-emoji`；保持 2D CBDT/CBLC 风格与 109ppem、无旧码位移除，保留既有版权与 `SIL OFL 1.1` 许可。历史保留：旧版 `2.047` 实际由 `MemeCrafters/meme-generator-rs@9c0607407675a2a92d4d24b5fbbeaf0cc119db67/resources/fonts/NotoColorEmoji.ttf` 输送，其内部 `6c211821` 仅为构建源码标识（build revision），并非实际二进制采用提交。
+- **霞鹜文楷 Lite Regular**：当前采用预发布版 `v1.531-beta.1`（非正式 `1.531`），固定提交 `73d9d19833980238d3f3d26d478d7169d621a142`，实际路径 `fonts/TTF/LXGWWenKaiLite-Regular.ttf`，原来源 `https://github.com/lxgw/LxgwWenKai-Lite`；保留原 family/Regular 样式与既有 `SIL OFL 1.1` 许可，无旧码位移除，补充 22 个码位及字形/字宽修正。历史保留：旧固定提交 `f87f49eb22d8c87d48982c2a19414e21a0b3ce0b` 及旧字体文件。
+- **Fusion Pixel**：实际发布 tag 为 `2026.11.10`（无 `v` 前缀）；仅修复原分发 URL 错误，字体与四项许可内容均未变更，不算字形升级。
+
+本目录中，`Memes02/meme-generator` 仅作为历史聚合出处记录，而 `anyliew/crazy_emoji` 作为 canonical 原始素材仓用于持续追踪（二者在当前已核对模板范围内对应，但并不意味着 GitHub 上 `fork=false` 即不存在手动镜像关系，亦不暗示两个仓库整个 `HEAD` 处于同步等价状态）。其中 `big_do` 存在必要差异，未证与原 `crazy_emoji` 仓等价，仍固定追溯至 `Memes02` 提交。上述追踪仅限定于当前已收录的模板素材范围，所有版权归属及原仓 README 中的网络图片非商用等限制声明均予以保留，不作任何许可范围的扩大或变更。

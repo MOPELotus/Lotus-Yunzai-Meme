@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extraMemeAssets } from "../backend-extra-assets.ts";
 import { isExcludedMemeTemplate } from "../template-policy.ts";
+import { resolveBuiltinFontOrigin, resolveInventoriedBuiltinFontOrigin, type BuiltinAssetOrigin as Origin } from "./builtin-font-overrides.ts";
 
 const manifestHash = "68a03183b74fffdb82abe1f49f5a9bf1b0e009ff09944646dfcd35f79b7f5d71";
 const rustSource = "https://raw.githubusercontent.com/MemeCrafters/meme-generator-rs/9c0607407675a2a92d4d24b5fbbeaf0cc119db67/resources/";
@@ -15,14 +16,6 @@ const fonts = new Set([
   "GlowSansSC-Normal-Heavy.otf", "NotoSerifSC-Regular.otf",
 ]);
 const bundled = fileURLToPath(new URL("../resources/builtin/", import.meta.url));
-
-interface Origin {
-  readonly digest: string;
-  readonly source: string;
-  readonly originalPath: string;
-  readonly license?: "OFL-1.1";
-  readonly distribution?: string;
-}
 
 interface Inventory {
   readonly manifestSHA256: string;
@@ -93,8 +86,9 @@ function digestPath(directory: string, digest: string) {
   return join(directory, digest.slice(0, 2), digest.slice(2));
 }
 
-async function findAsset(logicalPath: string, origin: Origin, directories: readonly string[], output: string, verifiedLocal?: string) {
+export async function findAsset(logicalPath: string, origin: Origin, directories: readonly string[], output: string, verifiedLocal?: string, bundledFont = false) {
   for (const filename of new Set([digestPath(output, origin.digest), ...(verifiedLocal ? [verifiedLocal] : []),
+    ...(bundledFont ? [digestPath(bundled, origin.digest)] : []),
     ...directories.flatMap(directory => [join(directory, logicalPath), join(directory, origin.originalPath)])])) {
     try {
       const file = Bun.file(filename);
@@ -118,81 +112,90 @@ async function atomicFile(path: string, bytes: string | Uint8Array) {
   }
 }
 
-const [, , mode, manifestPath, inventoryPath, destination, ...input] = Bun.argv;
-if ((mode !== "--report" && mode !== "--write") || !manifestPath || !inventoryPath || !destination) {
-  throw new Error($t("scripts.pack-builtin-assets.text_6081e20cc7"));
-}
-const output = destination === "." ? bundled : resolve(destination);
-let openFonts: readonly OpenFont[] = [];
-if (input[0] === "--open-fonts") {
-  const [, path] = input.splice(0, 2);
-  if (!path) throw new Error($t("scripts.pack-builtin-assets.text_2838c18b23"));
-  const document = JSON.parse(await readFile(path, "utf8")) as { fonts: readonly OpenFont[] };
-  if (!Array.isArray(document.fonts)) throw new Error($t("scripts.pack-builtin-assets.text_0e476918f3"));
-  openFonts = document.fonts;
-}
-const directories = [dirname(resolve(manifestPath)), ...input.map(path => resolve(path))];
-const known = await origins(manifestPath);
-const inventory = JSON.parse(await readFile(inventoryPath, "utf8")) as Inventory;
-if (inventory.manifestSHA256 !== manifestHash || !Array.isArray(inventory.assets)) throw new Error($t("scripts.pack-builtin-assets.text_e16f35c29e"));
-const selected = new Map<string, Origin>();
-const auditedPaths = new Map<string, string | undefined>();
-const withheldFonts: string[] = [];
-const seen = new Set<string>();
-for (const { path, sha256, verifiedLocal } of inventory.assets) {
-  const origin = known.get(path);
-  if (!origin || origin.digest !== sha256 || seen.has(path)) throw new Error($t("scripts.pack-builtin-assets.text_1f21a244de", { "path": path }));
-  seen.add(path);
-  if (path.startsWith("fonts/") && !fonts.has(path.slice("fonts/".length))) {
-    withheldFonts.push(path);
-    continue;
+async function main() {
+  const [, , mode, manifestPath, inventoryPath, destination, ...input] = Bun.argv;
+  if ((mode !== "--report" && mode !== "--write") || !manifestPath || !inventoryPath || !destination) {
+    throw new Error($t("scripts.pack-builtin-assets.text_6081e20cc7"));
   }
-  selected.set(path, origin);
-  auditedPaths.set(path, verifiedLocal);
-}
-for (const { path, sha256: digest, verifiedLocal, source, originalPath, license, distribution } of openFonts) {
-  if (!/^fonts\/[A-Za-z\d_.-]+\.(?:ttf|otf)$/u.test(path) || seen.has(path) ||
-      !/^[a-f0-9]{64}$/u.test(digest) || !validPath(originalPath) || license !== "OFL-1.1" ||
-      !/^https:\/\/raw\.githubusercontent\.com\/[\w.-]+\/[\w.-]+\/[a-f0-9]{40}\/$/u.test(source) ||
-      (distribution !== undefined && !/^https:\/\/[^\s]+$/u.test(distribution))) {
-    throw new Error($t("scripts.pack-builtin-assets.text_1bfc5b87be", { "path": path }));
+  const output = destination === "." ? bundled : resolve(destination);
+  let openFonts: readonly OpenFont[] = [];
+  if (input[0] === "--open-fonts") {
+    const [, path] = input.splice(0, 2);
+    if (!path) throw new Error($t("scripts.pack-builtin-assets.text_2838c18b23"));
+    const document = JSON.parse(await readFile(path, "utf8")) as { fonts: readonly OpenFont[] };
+    if (!Array.isArray(document.fonts)) throw new Error($t("scripts.pack-builtin-assets.text_0e476918f3"));
+    openFonts = document.fonts;
   }
-  seen.add(path);
-  selected.set(path, { digest, source, originalPath, license, ...(distribution && { distribution }) });
-  auditedPaths.set(path, verifiedLocal);
-}
-for (const path of extraMemeAssets.keys()) {
-  if (known.has(path) && !selected.has(path)) throw new Error($t("scripts.pack-builtin-assets.text_3f381a9228", { "path": path }));
-}
-const found = new Map<string, { filename: string; size: number }>();
-const missing: Record<string, Origin> = {};
-const entries = [...selected].sort(([a], [b]) => a < b ? -1 : Number(a > b));
-for (const [path, origin] of entries) {
-  if (found.has(origin.digest)) continue;
-  const file = await findAsset(path, origin, directories, output, auditedPaths.get(path));
-  if (file) found.set(origin.digest, file);
-  else missing[path] = origin;
-}
-for (const [path, origin] of Object.entries(missing)) if (found.has(origin.digest)) delete missing[path];
-const stats = {
-  logicalPaths: selected.size,
-  digests: new Set([...selected.values()].map(row => row.digest)).size,
-  available: found.size,
-  bytes: [...found.values()].reduce((sum, file) => sum + file.size, 0),
-  withheldFonts,
-  missing,
-};
-console.log(JSON.stringify(stats, null, 2));
-if (mode === "--write") {
-  if (Object.keys(missing).length) throw new Error($t("scripts.pack-builtin-assets.text_a5d3049589"));
-  for (const [digest, { filename }] of found) {
-    const destination = digestPath(output, digest);
-    if (filename === destination) continue;
-    const bytes = await readFile(filename);
-    if (hash(bytes) !== digest) throw new Error($t("scripts.pack-builtin-assets.text_54f6ff931d", { "digest": digest }));
-    await atomicFile(destination, bytes);
+  const directories = [dirname(resolve(manifestPath)), ...input.map(path => resolve(path))];
+  const known = await origins(manifestPath);
+  const inventory = JSON.parse(await readFile(inventoryPath, "utf8")) as Inventory;
+  if (inventory.manifestSHA256 !== manifestHash || !Array.isArray(inventory.assets)) throw new Error($t("scripts.pack-builtin-assets.text_e16f35c29e"));
+  const selected = new Map<string, Origin>();
+  const auditedPaths = new Map<string, string | undefined>();
+  const bundledFonts = new Set<string>();
+  const withheldFonts: string[] = [];
+  const seen = new Set<string>();
+  for (const { path, sha256, verifiedLocal } of inventory.assets) {
+    const resolved = resolveInventoriedBuiltinFontOrigin(path, sha256, known.get(path));
+    if (!resolved || seen.has(path)) throw new Error($t("scripts.pack-builtin-assets.text_1f21a244de", { "path": path }));
+    seen.add(path);
+    if (path.startsWith("fonts/") && !fonts.has(path.slice("fonts/".length))) {
+      withheldFonts.push(path);
+      continue;
+    }
+    selected.set(path, resolved.origin);
+    if (resolved.bundled) bundledFonts.add(path);
+    auditedPaths.set(path, verifiedLocal);
   }
-  await atomicFile(join(output, "sources.json"), `${JSON.stringify({ format: 1, files: Object.fromEntries(entries) }, null, 2)}\n`);
-  const files = Object.fromEntries(entries.map(([path, { digest }]) => [path, digest]));
-  await atomicFile(join(output, "manifest.json"), `${JSON.stringify({ format: 1, files }, null, 2)}\n`);
+  for (const { path, sha256: digest, verifiedLocal, source, originalPath, license, distribution } of openFonts) {
+    if (!/^fonts\/[A-Za-z\d_.-]+\.(?:ttf|otf)$/u.test(path) || seen.has(path) ||
+        !/^[a-f0-9]{64}$/u.test(digest) || !validPath(originalPath) || license !== "OFL-1.1" ||
+        !/^https:\/\/raw\.githubusercontent\.com\/[\w.-]+\/[\w.-]+\/[a-f0-9]{40}\/$/u.test(source) ||
+        (distribution !== undefined && !/^https:\/\/[^\s]+$/u.test(distribution))) {
+      throw new Error($t("scripts.pack-builtin-assets.text_1bfc5b87be", { "path": path }));
+    }
+    seen.add(path);
+    const resolved = resolveBuiltinFontOrigin(path, { digest, source, originalPath, license, ...(distribution && { distribution }) });
+    if (!resolved) throw new Error($t("scripts.pack-builtin-assets.text_1bfc5b87be", { "path": path }));
+    selected.set(path, resolved.origin);
+    if (resolved.bundled) bundledFonts.add(path);
+    auditedPaths.set(path, verifiedLocal);
+  }
+  for (const path of extraMemeAssets.keys()) {
+    if (known.has(path) && !selected.has(path)) throw new Error($t("scripts.pack-builtin-assets.text_3f381a9228", { "path": path }));
+  }
+  const found = new Map<string, { filename: string; size: number }>();
+  const missing: Record<string, Origin> = {};
+  const entries = [...selected].sort(([a], [b]) => a < b ? -1 : Number(a > b));
+  for (const [path, origin] of entries) {
+    if (found.has(origin.digest)) continue;
+    const file = await findAsset(path, origin, directories, output, auditedPaths.get(path), bundledFonts.has(path));
+    if (file) found.set(origin.digest, file);
+    else missing[path] = origin;
+  }
+  for (const [path, origin] of Object.entries(missing)) if (found.has(origin.digest)) delete missing[path];
+  const stats = {
+    logicalPaths: selected.size,
+    digests: new Set([...selected.values()].map(row => row.digest)).size,
+    available: found.size,
+    bytes: [...found.values()].reduce((sum, file) => sum + file.size, 0),
+    withheldFonts,
+    missing,
+  };
+  console.log(JSON.stringify(stats, null, 2));
+  if (mode === "--write") {
+    if (Object.keys(missing).length) throw new Error($t("scripts.pack-builtin-assets.text_a5d3049589"));
+    for (const [digest, { filename }] of found) {
+      const destination = digestPath(output, digest);
+      if (filename === destination) continue;
+      const bytes = await readFile(filename);
+      if (hash(bytes) !== digest) throw new Error($t("scripts.pack-builtin-assets.text_54f6ff931d", { "digest": digest }));
+      await atomicFile(destination, bytes);
+    }
+    await atomicFile(join(output, "sources.json"), `${JSON.stringify({ format: 1, files: Object.fromEntries(entries) }, null, 2)}\n`);
+    const files = Object.fromEntries(entries.map(([path, { digest }]) => [path, digest]));
+    await atomicFile(join(output, "manifest.json"), `${JSON.stringify({ format: 1, files }, null, 2)}\n`);
+  }
 }
+
+if (import.meta.main) await main();
